@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+output/*
+!output/.gitkeep
+temp/*
+!temp/.gitkeep
+*.mp4
+*.wav

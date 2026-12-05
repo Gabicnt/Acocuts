@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Açocuts — Lyric Video Maker local</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header>
+  <h1>✂️ Açocuts <small>100% local</small></h1>
+  <div id="tools" class="tools">Verificando ferramentas…</div>
+</header>
+<nav class="tabs">
+  <button data-tab="audio" class="active">1 · Áudio &amp; Batida</button>
+  <button data-tab="media">2 · Mídia &amp; Efeitos</button>
+  <button data-tab="subs">3 · Legendas &amp; Fontes</button>
+  <button data-tab="render">4 · Renderizar &amp; Baixar</button>
+</nav>
+
+<main>
+<section id="tab-audio" class="tab active">
+  <h2>Áudio &amp; Batida</h2>
+  <label>Mixagem final (áudio base do vídeo) <input type="file" id="mix" accept="audio/*"></label>
+  <label>Vocal isolado — opcional, prioritário p/ o Whisper <input type="file" id="vocal" accept="audio/*"></label>
+  <p class="hint">Sem vocal separado, o Whisper usa o mix — o instrumental pode atrapalhar a letra.</p>
+  <div class="row">
+    <label>Sensibilidade da batida <input type="range" id="sensitivity" min="0" max="1" step="0.05" value="0.5"> <span id="sensVal">0.50</span></label>
+    <label>Modelo Whisper
+      <select id="model"><option>tiny</option><option>base</option><option>small</option><option>medium</option></select>
+    </label>
+    <button id="analyze">Analisar batida + transcrever</button>
+  </div>
+  <div id="beatResult" class="result"></div>
+  <fieldset><legend>Trecho da música (estilo Reels/TikTok)</legend>
+    <p class="hint" id="audioDuration">Analise o áudio primeiro para ver a duração.</p>
+    <div class="row">
+      <label>Início (s) <input type="number" id="snippetStart" value="0" step="0.5" min="0"></label>
+      <label>Fim (s) <input type="number" id="snippetEnd" value="" step="0.5" min="0"></label>
+      <button id="saveSnippet">Usar este trecho</button>
+    </div>
+    <div class="row">
+      <button data-snippet="15">15 s</button>
+      <button data-snippet="30">30 s</button>
+      <button data-snippet="60">60 s</button>
+      <button data-snippet="full">Música inteira</button>
+    </div>
+    <p class="hint">Os botões pegam o trecho a partir do início atual. O render (único ou em lote) usa só esse trecho: áudio, batidas, legendas e card são recortados juntos.</p>
+    <div id="snippetMsg" class="result"></div>
+  </fieldset>
+</section>
+
+<section id="tab-media" class="tab">
+  <h2>Mídia &amp; Efeitos</h2>
+  <label>Vídeos / imagens de base (vários) <input type="file" id="media" accept="video/*,image/*" multiple></label>
+  <label>Imagem de overlay / card de encerramento <input type="file" id="overlay" accept="image/*"></label>
+  <div class="grid">
+    <label>Resolução de saída
+      <select id="resolution"><option value="9:16">9:16 vertical (1080×1920)</option><option value="16:9">16:9 (1920×1080)</option><option value="1:1">1:1 (1080×1080)</option><option value="4:5">4:5 (1080×1350)</option><option value="custom">Personalizada</option></select>
+    </label>
+    <label class="customRes">Largura <input type="number" id="customW" value="1080"></label>
+    <label class="customRes">Altura <input type="number" id="customH" value="1920"></label>
+    <label>Modo de corte
+      <select id="cutMode"><option value="beat">Corte seco na batida</option><option value="shake">Micro-zoom / shake na batida</option><option value="scene">Troca de cena</option></select>
+    </label>
+    <label>Intervalo mínimo entre cortes (s) <input type="number" id="minCut" value="0.5" step="0.1" min="0.1"></label>
+    <label>Squash &amp; stretch
+      <select id="squash"><option value="none">Nenhum</option><option value="compress_h">Comprimir horizontal / esticar vertical</option><option value="stretch_h">Esticar horizontal / comprimir vertical</option></select>
+    </label>
+    <label>Intensidade do squash <input type="range" id="squashInt" min="0" max="0.5" step="0.05" value="0.25"></label>
+    <label><input type="checkbox" id="zoom" checked> Zoom progressivo</label>
+    <label><input type="checkbox" id="shake"> Shake leve na batida</label>
+  </div>
+  <fieldset><legend>Card de encerramento / destaque</legend>
+    <label>Título <input type="text" id="ovTitle" placeholder="Ex.: Rosário"></label>
+    <label>Artista / crédito <input type="text" id="ovArtist" placeholder="Ex.: Acoguibo"></label>
+    <label>Início (s no trecho, vazio = últimos 8 s) <input type="number" id="ovStart" step="0.5"></label>
+    <label>Fim (s no trecho, vazio = fim do trecho) <input type="number" id="ovEnd" step="0.5"></label>
+    <div class="row"><button id="loadRosario">Carregar preset “Rosário”</button><button id="loadDefault">Carregar preset padrão</button></div>
+  </fieldset>
+  <div id="mediaList" class="result"></div>
+</section>
+
+<section id="tab-subs" class="tab">
+  <h2>Legendas &amp; Fontes</h2>
+  <div class="row">
+    <button id="loadSubs">Carregar legendas</button>
+    <label>Importar .srt/.json <input type="file" id="importSubs" accept=".srt,.json"></label>
+    <button id="exportSrt">Exportar .srt</button>
+    <button id="exportJson">Exportar .json</button>
+    <button id="addLine">+ Adicionar linha</button>
+  </div>
+  <table id="subsTable"><thead><tr><th>Início</th><th>Fim</th><th>Texto</th><th>Ações</th></tr></thead><tbody></tbody></table>
+  <h3>Fonte e estilo</h3>
+  <div class="grid">
+    <label>Fonte <select id="fontName"></select></label>
+    <label>Upload .ttf/.otf <input type="file" id="fontUpload" accept=".ttf,.otf"></label>
+    <label>Tamanho <input type="number" id="fontSize" value="64"></label>
+    <label>Cor do texto <input type="color" id="fontColor" value="#ffffff"></label>
+    <label>Contorno <input type="number" id="outline" value="3" min="0" max="10"></label>
+    <label>Sombra <input type="number" id="shadow" value="2" min="0" max="10"></label>
+    <label>Posição vertical
+      <select id="position"><option value="bottom">Embaixo</option><option value="middle">Meio</option><option value="top">Topo</option></select>
+    </label>
+    <label>Margem vertical (px) <input type="number" id="marginV" value="60"></label>
+  </div>
+  <button id="saveSubs">Salvar legendas + estilo</button>
+  <div id="subsMsg" class="result"></div>
+</section>
+
+<section id="tab-render" class="tab">
+  <h2>Renderizar &amp; Baixar</h2>
+  <p>Confere tudo nas abas anteriores e renderiza. O vídeo sai em <code>output/</code>.</p>
+  <p id="snippetSummary" class="result"></p>
+  <button id="renderBtn" class="big">▶ Renderizar vídeo (.mp4)</button>
+  <div class="progress"><div id="bar"></div></div>
+  <p id="pct">0%</p>
+  <pre id="logs"></pre>
+  <a id="download" class="big hidden" href="/api/download" download>⬇ Baixar vídeo final (.mp4)</a>
+  <p id="renderMsg" class="result"></p>
+  <h3>Lote — várias variações do mesmo trecho</h3>
+  <p class="hint">A variação 1 é a sua configuração. As outras mudam corte, squash, shake, zoom e a ordem das mídias. Regenerar sorteia outras alternativas.</p>
+  <div class="row">
+    <label>Variações
+      <select id="batchCount"><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option></select>
+    </label>
+    <button id="batchBtn" class="big">▶ Gerar lote</button>
+    <button id="regenBtn">↻ Regenerar lote</button>
+  </div>
+  <p id="batchMsg" class="result"></p>
+  <div id="batchList" class="result"></div>
+</section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
