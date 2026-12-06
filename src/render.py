@@ -46,8 +46,18 @@ def _is_image(path: str | Path) -> bool:
 
 def _segment_filter(idx: int, path: str | Path, seg_dur: float,
                     w: int, h: int, squash: str, intensity: float,
-                    zoom: bool, shake: bool) -> str:
-    """Filtro de um segmento: [i:v] -> [v{i}] já no tamanho de saída."""
+                    zoom: bool, shake: bool, video_start: float = 0.0,
+                    crop_frac: float | None = None,
+                    flash: float = 0.0) -> str:
+    """Filtro de um segmento: [i:v] -> [v{i}] já no tamanho de saída.
+
+    video_start: de onde o vídeo de fundo começa neste segmento (0 =
+    sempre do início, como antes; > 0 = salto no tempo — YOLO e
+    cortes de salto). crop_frac: posição horizontal do corte 9:16,
+    0 = esquerda, 0,5 = centro, 1 = direita (None = centrado, como
+    antes). flash: brilho extra no início do segmento (piscar na
+    batida — cada segmento começa numa batida), 0 = desligado.
+    """
     sx, sy = squash_stretch_params(squash, intensity)
     # scale p/ cobrir a tela, crop central, depois squash (setdar+scale).
     tw, th = int(w * sx), int(h * sy)
@@ -60,14 +70,25 @@ def _segment_filter(idx: int, path: str | Path, seg_dur: float,
             f"d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={tw}x{th},"
             f"trim=0:{seg_dur},setpts=PTS-STARTPTS")
     else:
-        # Cada segmento reutiliza o clipe do início, cortado na duração
-        # do trecho entre batidas (o vídeo final é cortado pelo áudio).
+        # O vídeo de fundo pode começar em video_start (salto no tempo)
+        # em vez de sempre do início.
+        vs = round(float(video_start), 3)
+        if crop_frac is None:
+            crop = f"crop={tw}:{th}"
+        else:
+            crop = (f"crop={tw}:{th}:x='(iw-{tw})*{float(crop_frac):.4f}':y=0")
         parts.append(
-            f"trim=0:{seg_dur},setpts=PTS-STARTPTS,"
+            f"trim={vs}:{vs + seg_dur},setpts=PTS-STARTPTS,"
             f"scale={tw}:{th}:force_original_aspect_ratio=increase,"
-            f"crop={tw}:{th},setsar=1")
+            f"{crop},setsar=1")
         if zoom:
             parts.append(f"scale={int(tw * 1.12)}:{int(th * 1.12)},crop={tw}:{th}")
+    if flash > 0:
+        # Pisca no início do segmento e apaga em ~0,12 s.
+        # ATENÇÃO: o eq avalia a expressão só no init por padrão —
+        # sem :eval=frame o brilho ficava travado em +0,3 o vídeo
+        # inteiro (quadros pretos viravam cinza).
+        parts.append(f"eq=brightness='{float(flash):.3f}*exp(-t/0.12)':eval=frame")
     if shake:
         # Tremor leve via crop deslocado senoidal (eq. simples, sem depender de tempo absoluto).
         parts.append("crop=w='iw-8':h='ih-8':x='4+4*sin(t*40)':y='4+4*cos(t*33)'")
@@ -89,7 +110,9 @@ def render_job(job: dict, on_log=None, on_progress=None) -> Path:
     Campos usados: mix, media[], beats, cut_mode, min_cut, squash,
     squash_intensity, zoom, shake, resolution, custom_w/h, subtitles,
     style, font_path, overlay {image, title, artist, start, end},
-    output, snippet_start, snippet_duration.
+    output, snippet_start, snippet_duration, yolo_center, manual_crop,
+    sharpness, noise, flash_beat, flash_intensity, jump_cut,
+    jump_factor.
 
     Trecho (snippet): quando snippet_start/snippet_duration estão
     presentes, só esse trecho do áudio é renderizado: o áudio é
@@ -144,6 +167,69 @@ def render_job(job: dict, on_log=None, on_progress=None) -> Path:
         segments = [(media[0], 0.0, duration)]
     log(f"{len(segments)} segmentos, modo de corte: {job.get('cut_mode', 'beat')}")
 
+    # --- Centralizar na pessoa (YOLO) / posição manual / salto ---
+    # Tudo desligado por padrão: sem essas opções, o vídeo de fundo
+    # recomeça do início a cada segmento e o corte fica centralizado,
+    # exatamente como antes.
+    yolo_on = bool(job.get("yolo_center"))
+    manual_crop = min(1.0, max(0.0, float(job.get("manual_crop", 0.5))))
+    jump_on = bool(job.get("jump_cut"))
+    jump_factor = min(4.0, max(1.0, float(job.get("jump_factor", 2.0))))
+    flash = float(job.get("flash_intensity", 0.25)) if job.get("flash_beat") else 0.0
+    flash = min(0.5, max(0.0, flash))
+    vid_dur: dict[str, float] = {}
+    for m in set(media):
+        if not _is_image(m):
+            vid_dur[str(m)] = probe_duration(m) or 0.0
+    yolo_centers: dict[str, list] = {}
+    if yolo_on:
+        try:
+            from .yolo_center import (crop_frac_at, detect_person_centers,
+                                      yolo_available)
+            if not yolo_available():
+                log("YOLO: onnxruntime não instalado — corte centralizado. "
+                    "(pip install -r requirements-optional.txt)")
+            else:
+                for m in set(media):
+                    if _is_image(m):
+                        continue
+                    log(f"YOLO: detectando a pessoa em {Path(m).name}… "
+                        "(1 fps, pode demorar)")
+                    centers = detect_person_centers(m, on_log=log)
+                    yolo_centers[str(m)] = centers
+        except Exception as e:
+            log(f"YOLO falhou ({e}) — corte centralizado.")
+            yolo_centers = {}
+    # De onde cada segmento tira o vídeo de fundo + posição do corte.
+    # Relógio do salto: cada mídia tem o seu (o vídeo avança e, ao
+    # chegar no fim, recomeça do início).
+    jump_clock: dict[str, float] = {}
+    seg_params: list[tuple[float, float | None]] = []
+    for (m, a, seg_dur) in segments:
+        key = str(m)
+        if _is_image(m):
+            seg_params.append((0.0, None))
+            continue
+        dur = vid_dur.get(key, 0.0)
+        if jump_on and dur > 0:
+            vs = jump_clock.get(key, 0.0) % dur
+            if vs + seg_dur > dur:
+                vs = 0.0
+            jump_clock[key] = vs + seg_dur * jump_factor
+        elif yolo_on and dur > 0:
+            # O vídeo acompanha a música (tempo absoluto da música).
+            vs = (snippet_start + a) % dur
+            if vs + seg_dur > dur:
+                vs = 0.0
+        else:
+            vs = 0.0
+        centers = yolo_centers.get(key)
+        if centers:
+            frac = crop_frac_at(vs + seg_dur / 2, centers, default=manual_crop)
+        else:
+            frac = manual_crop
+        seg_params.append((vs, frac))
+
     # Legendas -> .ass (se houver; `subs` já está recortada p/ o trecho)
     ass_path = None
     if subs:
@@ -157,12 +243,14 @@ def render_job(job: dict, on_log=None, on_progress=None) -> Path:
     inputs, filters = [], []
     for i, (m, _a, seg_dur) in enumerate(segments):
         inputs += ["-i", str(m)]
+        vs, frac = seg_params[i]
         # Imagens precisam de -loop 1; vídeos usam -ss/-t via trim no filtro.
         f = _segment_filter(i, m, seg_dur, w, h,
                             job.get("squash", "none"),
                             float(job.get("squash_intensity", 0.25)),
                             bool(job.get("zoom", True)),
-                            bool(job.get("shake", False)) and job.get("cut_mode") in ("shake", "beat"))
+                            bool(job.get("shake", False)) and job.get("cut_mode") in ("shake", "beat"),
+                            video_start=vs, crop_frac=frac, flash=flash)
         filters.append(f"[v{i}]")
         # O filtro acima já foi escrito como cadeia completa? Reescreve com rótulo:
         filters[-1] = f"[{i}:v]{f}[v{i}]"
@@ -171,6 +259,19 @@ def render_job(job: dict, on_log=None, on_progress=None) -> Path:
     concat_inputs = "".join(f"[v{i}]" for i in range(n))
     filters.append(f"{concat_inputs}concat=n={n}:v=1:a=0,fps=30,format=yuv420p[vcat]")
     last = "[vcat]"
+    # Nitidez + ruído (nessa ordem: primeiro o sharpness, depois o
+    # ruído — é o efeito do vídeo do Juliano). Aplicado no vídeo todo,
+    # ANTES das legendas, para a letra continuar limpa por cima.
+    sharp = min(2.0, max(0.0, float(job.get("sharpness", 0) or 0)))
+    noise = min(50.0, max(0.0, float(job.get("noise", 0) or 0)))
+    if sharp > 0:
+        filters.append(f"{last}unsharp=5:5:{sharp:.2f}:5:5:0.0[vsh]")
+        last = "[vsh]"
+        log(f"Nitidez (unsharp): {sharp:.1f}")
+    if noise > 0:
+        filters.append(f"{last}noise=alls={noise:.0f}:allf=t+u[vno]")
+        last = "[vno]"
+        log(f"Ruído/grão: {noise:.0f}")
     # Overlay / card de encerramento.
     overlay = job.get("overlay") or {}
     if overlay.get("image") and Path(overlay["image"]).exists():

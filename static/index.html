@@ -29,6 +29,7 @@
     <label>Modelo Whisper
       <select id="model"><option>tiny</option><option>base</option><option>small</option><option>medium</option></select>
     </label>
+    <label><input type="checkbox" id="separateVocal"> Isolar vocal com IA antes do Whisper (baixa o modelo uma vez, pode demorar)</label>
     <button id="analyze">Analisar batida + transcrever</button>
   </div>
   <div id="beatResult" class="result"></div>
@@ -71,12 +72,27 @@
     <label><input type="checkbox" id="zoom" checked> Zoom progressivo</label>
     <label><input type="checkbox" id="shake"> Shake leve na batida</label>
   </div>
+  <fieldset><legend>Centralizar a pessoa no corte 9:16</legend>
+    <label><input type="checkbox" id="yoloCenter"> Centralizar na pessoa (YOLO) — o corte acompanha a pessoa no vídeo</label>
+    <p class="hint">Na primeira vez, baixa o modelo YOLOv8n (12,8 MB). Precisa de onnxruntime (<code>pip install -r requirements-optional.txt</code>). No Termux ainda não testado — sem ele, o corte fica centralizado como antes.</p>
+    <label>Posição manual do corte <input type="range" id="manualCrop" min="0" max="100" step="1" value="50"> <span id="manualCropVal">50% (meio)</span></label>
+    <p class="hint">Vale quando o YOLO está desligado. 0% = corte todo à esquerda, 50% = meio, 100% = todo à direita.</p>
+  </fieldset>
+  <fieldset><legend>Efeitos — estilo do vídeo do Juliano (nitidez + grão)</legend>
+    <label>Nitidez (sharpness) <input type="range" id="sharpness" min="0" max="2" step="0.1" value="0"> <span id="sharpVal">0 (desligado)</span></label>
+    <label>Ruído / grão <input type="range" id="noise" min="0" max="50" step="1" value="0"> <span id="noiseVal">0 (desligado)</span></label>
+    <p class="hint">A ordem é sempre essa: primeiro a nitidez, depois o ruído por cima.</p>
+    <label><input type="checkbox" id="flashBeat"> Flash na batida (piscar — brilho dispara a cada beat)</label>
+    <label>Intensidade do flash <input type="range" id="flashInt" min="0" max="0.5" step="0.05" value="0.25"> <span id="flashVal">0.25</span></label>
+    <label><input type="checkbox" id="jumpCut"> Cortes de salto na batida (a cada beat o vídeo salta pra frente no tempo)</label>
+    <label>Quanto salta <input type="range" id="jumpFactor" min="1" max="4" step="0.5" value="2"> <span id="jumpVal">2× (mostra 1 trecho, pula 1)</span></label>
+  </fieldset>
   <fieldset><legend>Card de encerramento / destaque</legend>
     <label>Título <input type="text" id="ovTitle" placeholder="Ex.: Rosário"></label>
     <label>Artista / crédito <input type="text" id="ovArtist" placeholder="Ex.: Acoguibo"></label>
     <label>Início (s no trecho, vazio = últimos 8 s) <input type="number" id="ovStart" step="0.5"></label>
     <label>Fim (s no trecho, vazio = fim do trecho) <input type="number" id="ovEnd" step="0.5"></label>
-    <div class="row"><button id="loadRosario">Carregar preset “Rosário”</button><button id="loadDefault">Carregar preset padrão</button></div>
+    <div class="row"><button id="loadRosario">Carregar preset “Rosário”</button><button id="loadDefault">Carregar preset padrão</button><button id="loadAcoguibo">Carregar preset “Açoguibo”</button></div>
   </fieldset>
   <div id="mediaList" class="result"></div>
 </section>
@@ -103,6 +119,8 @@
       <select id="position"><option value="bottom">Embaixo</option><option value="middle">Meio</option><option value="top">Topo</option></select>
     </label>
     <label>Margem vertical (px) <input type="number" id="marginV" value="60"></label>
+    <label>Esticar letra — largura % <input type="number" id="scaleX" value="100" min="50" max="200"></label>
+    <label>Esticar letra — altura % <input type="number" id="scaleY" value="100" min="50" max="200"></label>
   </div>
   <button id="saveSubs">Salvar legendas + estilo</button>
   <div id="subsMsg" class="result"></div>

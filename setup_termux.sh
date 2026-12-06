@@ -13,7 +13,11 @@ if ! pip install -r requirements-lite.txt; then
   echo "pip recusou instalar (ambiente gerenciado). Tentando com --break-system-packages..."
   pip install --break-system-packages -r requirements-lite.txt
 fi
+# Opcional com tolerância a falha (só o Whisper, modelo tiny, sem GPU).
+# YOLO e separação de vocal precisam de onnxruntime/torch, que podem
+# não ter wheel p/ ARM — no Termux, trate como recursos de PC.
+if ! pip install --break-system-packages faster-whisper; then
+  echo "AVISO: o Whisper não instalou (opcional). O app funciona sem ele: importe legendas .srt manualmente."
+fi
 echo "Pronto. Rode: python run.py"
 echo "Depois abra http://127.0.0.1:8000 no navegador do celular."
-echo "Opcional (Whisper): pip install faster-whisper   (modelo tiny, sem GPU)"
-echo "Se o pip reclamar de ambiente gerenciado, use: pip install --break-system-packages faster-whisper"

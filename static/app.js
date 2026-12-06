@@ -93,6 +93,7 @@ $("analyze").addEventListener("click", async () => {
   const fd = new FormData();
   fd.append("sensitivity", $("sensitivity").value);
   fd.append("model", $("model").value);
+  fd.append("separate_vocal", $("separateVocal").checked ? "true" : "false");
   $("beatResult").textContent = "Analisando batida e transcrevendo… (pode demorar no 1º uso, o modelo baixa uma vez)";
   const r = await fetch("/api/analyze", { method: "POST", body: fd }).then((x) => x.json());
   if (!r.ok) { $("beatResult").textContent = "Erro: " + (r.error || "falha"); return; }
@@ -100,7 +101,7 @@ $("analyze").addEventListener("click", async () => {
   $("beatResult").textContent =
     `BPM: ${r.beats.bpm} · beats: ${r.beats.beats.length} · motor: ${r.beats.engine}\n` +
     `Duração: ${(r.duration || 0).toFixed(1)}s · ` +
-    `Transcrição: ${r.transcription_source === "vocal" ? "vocal isolado ✓" : "mix (sem vocal)"} · ${subs.length} segmentos` +
+    `Transcrição: ${r.transcription_source === "vocal" ? "vocal isolado ✓" : r.transcription_source === "vocal-ia" ? "vocal isolado por IA ✓" : "mix (sem vocal)"} · ${subs.length} segmentos` +
     (r.warning ? "\n⚠ " + r.warning : "");
   if (r.duration) setSnippetFields(r.snippet_start || 0, r.snippet_end || r.duration, r.duration);
   renderSubsTable();
@@ -149,6 +150,7 @@ async function loadSubs() {
     $("fontSize").value = r.style.font_size; $("fontColor").value = r.style.color;
     $("outline").value = r.style.outline; $("shadow").value = r.style.shadow;
     $("position").value = r.style.position; $("marginV").value = r.style.margin_v;
+    $("scaleX").value = r.style.scale_x ?? 100; $("scaleY").value = r.style.scale_y ?? 100;
     if (r.style.font_name) sel.value = r.style.font_name;
   }
   renderSubsTable();
@@ -170,7 +172,8 @@ $("exportJson").addEventListener("click", () => { window.open("/api/subtitles/ex
 $("saveSubs").addEventListener("click", async () => {
   const style = { font_name: $("fontName").value, font_size: +$("fontSize").value,
     color: $("fontColor").value, outline: +$("outline").value, shadow: +$("shadow").value,
-    position: $("position").value, margin_v: +$("marginV").value };
+    position: $("position").value, margin_v: +$("marginV").value,
+    scale_x: +$("scaleX").value || 100, scale_y: +$("scaleY").value || 100 };
   await fetch("/api/subtitles", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ subtitles: subs, style }) });
   $("subsMsg").textContent = `Salvo: ${subs.length} linhas, fonte ${style.font_name}.`;
@@ -184,17 +187,34 @@ async function loadPreset(name) {
   if (p.squash) $("squash").value = p.squash;
   if (p.squash_intensity != null) $("squashInt").value = p.squash_intensity;
   if (p.overlay) { $("ovTitle").value = p.overlay.title || ""; $("ovArtist").value = p.overlay.artist || ""; }
-  if (p.subtitle_style) { $("fontSize").value = p.subtitle_style.font_size || 64; }
   await loadSubs();
+  // Aplica o estilo de legenda DEPOIS do loadSubs, senão o estilo
+  // salvo no servidor sobrescreve os campos do preset.
+  const s = p.subtitle_style || {};
+  if (s.font_name) $("fontName").value = s.font_name;
+  if (s.font_size != null) $("fontSize").value = s.font_size;
+  if (s.color) $("fontColor").value = s.color;
+  if (s.outline != null) $("outline").value = s.outline;
+  if (s.shadow != null) $("shadow").value = s.shadow;
+  if (s.position) $("position").value = s.position;
+  if (s.margin_v != null) $("marginV").value = s.margin_v;
+  if (s.scale_x != null) $("scaleX").value = s.scale_x;
+  if (s.scale_y != null) $("scaleY").value = s.scale_y;
 }
 $("loadRosario").addEventListener("click", () => loadPreset("rosario"));
 $("loadDefault").addEventListener("click", () => loadPreset("default"));
+$("loadAcoguibo").addEventListener("click", () => loadPreset("acoguibo"));
 
 function buildPayload() {
   return {
     cut_mode: $("cutMode").value, min_cut: +$("minCut").value,
     squash: $("squash").value, squash_intensity: +$("squashInt").value,
     zoom: $("zoom").checked, shake: $("shake").checked,
+    yolo_center: $("yoloCenter").checked,
+    manual_crop: (+$("manualCrop").value || 50) / 100,
+    sharpness: +$("sharpness").value || 0, noise: +$("noise").value || 0,
+    flash_beat: $("flashBeat").checked, flash_intensity: +$("flashInt").value || 0.25,
+    jump_cut: $("jumpCut").checked, jump_factor: +$("jumpFactor").value || 2,
     resolution: $("resolution").value,
     custom_w: +$("customW").value || null, custom_h: +$("customH").value || null,
     overlay_title: $("ovTitle").value, overlay_artist: $("ovArtist").value,
@@ -205,6 +225,23 @@ function buildPayload() {
     snippet_end: $("snippetEnd").value ? +$("snippetEnd").value : null,
   };
 }
+
+// Rótulos dos sliders de efeitos.
+$("manualCrop").addEventListener("input", (e) => {
+  const v = +e.target.value;
+  $("manualCropVal").textContent = `${v}% (${v < 25 ? "esquerda" : v > 75 ? "direita" : "meio"})`;
+});
+$("sharpness").addEventListener("input", (e) => {
+  $("sharpVal").textContent = (+e.target.value) ? (+e.target.value).toFixed(1) : "0 (desligado)";
+});
+$("noise").addEventListener("input", (e) => {
+  $("noiseVal").textContent = (+e.target.value) ? (+e.target.value) : "0 (desligado)";
+});
+$("flashInt").addEventListener("input", (e) => { $("flashVal").textContent = (+e.target.value).toFixed(2); });
+$("jumpFactor").addEventListener("input", (e) => {
+  const v = +e.target.value;
+  $("jumpVal").textContent = `${v}× (mostra 1 trecho, pula ${v - 1})`;
+});
 
 $("renderBtn").addEventListener("click", async () => {
   // Salva legendas/estilo antes de renderizar.

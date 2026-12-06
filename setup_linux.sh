@@ -14,6 +14,13 @@ else
 fi
 python3 -m venv .venv
 .venv/bin/pip install --upgrade pip
-.venv/bin/pip install -r requirements-lite.txt
+# Núcleo primeiro: se falhar, aborta com erro claro.
+.venv/bin/pip install -r requirements.txt || { echo "ERRO: falhou a instalação do núcleo (requirements.txt). Veja o erro acima."; exit 1; }
+# Opcionais com tolerância a falha (Whisper + YOLO + separação de vocal).
+# No Python 3.15 o onnxruntime ainda não tem wheel (dez/2026) e o
+# opcional falha — o app funciona sem ele.
+if ! .venv/bin/pip install -r requirements-optional.txt; then
+  echo "AVISO: os pacotes opcionais não instalaram (ex.: onnxruntime sem wheel para o seu Python)."
+  echo "O app funciona sem eles: importe legendas .srt manualmente. Para ter tudo, use Python 3.12/3.13."
+fi
 echo "Pronto. Rode: python3 run.py   (ou: .venv/bin/python run.py)"
-echo "Opcional (Whisper + librosa): .venv/bin/pip install -r requirements.txt"

@@ -77,17 +77,27 @@ def _ass_color(hexcolor: str) -> str:
 
 def to_ass(subs: list[dict], style: dict, font_path: str | None = None) -> str:
     """Gera .ass com o estilo configurado na GUI (fonte, tamanho, contorno...)."""
+    from .fonts import font_family_name
     font = style.get("font_name", "Oswald")
     if font_path:
-        font = Path(font_path).stem
+        font = font_family_name(font_path)
     size = style.get("font_size", 64)
+    # Esticar a letra: ScaleX/ScaleY do ASS, em % (100 = normal).
+    try:
+        scale_x = max(50, min(200, int(style.get("scale_x", 100))))
+    except (TypeError, ValueError):
+        scale_x = 100
+    try:
+        scale_y = max(50, min(200, int(style.get("scale_y", 100))))
+    except (TypeError, ValueError):
+        scale_y = 100
     primary = _ass_color(style.get("color", "#FFFFFF"))
     outline_c = _ass_color(style.get("outline_color", "#000000"))
     shadow_c = _ass_color(style.get("shadow_color", "#000000"))
     outline = style.get("outline", 3)
     shadow = style.get("shadow", 2)
-    # Posição vertical: 1=baixo, 8=topo, 2=meio (Alignment ASS).
-    align = { "bottom": 2, "middle": 8, "top": 6 }.get(style.get("position", "bottom"), 2)
+    # Posição vertical (Alignment ASS): 2=baixo-centro, 5=meio-centro, 8=topo-centro.
+    align = { "bottom": 2, "middle": 5, "top": 8 }.get(style.get("position", "bottom"), 2)
     margin_v = style.get("margin_v", 60)
     header = (
         "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n"
@@ -97,7 +107,7 @@ def to_ass(subs: list[dict], style: dict, font_path: str | None = None) -> str:
         "StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, "
         "Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: Default,{font},{size},{primary},&H000000FF,{outline_c},{shadow_c},"
-        f"1,0,0,0,100,100,0,0,1,{outline},{shadow},{align},20,20,{margin_v},1\n\n"
+        f"1,0,0,0,{scale_x},{scale_y},0,0,1,{outline},{shadow},{align},20,20,{margin_v},1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, "
         "MarginV, Effect, Text\n"
     )

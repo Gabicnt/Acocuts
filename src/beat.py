@@ -91,13 +91,19 @@ def analyze_beats(audio_path: str | Path, sensitivity: float = 0.5,
         import librosa
         y, sr = librosa.load(str(wav), sr=22050, mono=True)
         tempo, beats = librosa.beat.beat_track(y=y, sr=sr, units="time")
+        # librosa >= 1.0 devolve tempo como array; versões antigas, escalar.
+        try:
+            import numpy as _np
+            tempo_f = float(_np.asarray(tempo).reshape(-1)[0])
+        except Exception:
+            tempo_f = float(tempo)
         onset_env = librosa.onset.onset_strength(y=y, sr=sr)
         times = librosa.times_like(onset_env, sr=sr)
         thr = float(onset_env.max()) * (0.5 + 0.4 * (1 - sensitivity)) if len(onset_env) else 0
         peaks = [{"time": round(float(t), 3), "energy": round(float(e), 4)}
                  for t, e in zip(times, onset_env) if e > thr][:40]
         return {
-            "bpm": round(float(tempo), 1),
+            "bpm": round(tempo_f, 1),
             "beats": [round(float(b), 3) for b in beats],
             "onsets": [round(float(b), 3) for b in beats],
             "energy_peaks": peaks,

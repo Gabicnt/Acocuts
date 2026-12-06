@@ -32,7 +32,7 @@ app = FastAPI(title="Açocuts (local)")
 # Estado em memória (um projeto por vez — simples e suficiente p/ uso local).
 STATE: dict = {
     "job_id": new_job_id(),
-    "mix": None, "vocal": None, "media": [], "overlay_image": None,
+    "mix": None, "vocal": None, "vocal_ai": None, "media": [], "overlay_image": None,
     "beats": [], "bpm": 0.0, "beat_engine": None,
     "duration": 0.0, "snippet_start": 0.0, "snippet_end": None,
     "subtitles": [], "transcription_source": None,
@@ -108,7 +108,7 @@ async def upload(kind: str = Form(...), file: UploadFile = File(...)):
 
 @app.post("/api/analyze")
 def analyze(sensitivity: float = Form(0.5), min_cut: float = Form(0.5),
-            model: str = Form("tiny")):
+            model: str = Form("tiny"), separate_vocal: bool = Form(False)):
     """Analisa batida + transcreve (Whisper no vocal, ou no mix)."""
     if not STATE["mix"]:
         return JSONResponse({"ok": False, "error": "Envie a mixagem final primeiro."}, status_code=400)
@@ -122,7 +122,23 @@ def analyze(sensitivity: float = Form(0.5), min_cut: float = Form(0.5),
         STATE["snippet_end"] = STATE["duration"] or None
         log(f"Batida: {result['bpm']} BPM, {len(result['beats'])} beats ({result['engine']}), duração {STATE['duration']:.1f}s")
         # Whisper (opcional: sem ele, a aba Legendas aceita importação manual).
-        src, origin = pick_transcription_source(STATE["mix"], STATE["vocal"])
+        # Prioridade da fonte da transcrição: vocal enviado manualmente >
+        # vocal isolado por IA (se o checkbox estiver marcado) > mix.
+        if STATE["vocal"]:
+            src, origin = Path(STATE["vocal"]), "vocal"
+        elif separate_vocal:
+            try:
+                from .vocal import separate_vocal as do_separate
+                log("Isolando o vocal com IA (MDX-Net)… pode demorar no 1º uso, o modelo baixa uma vez.")
+                vocal_ai = do_separate(STATE["mix"], TEMP_DIR / "vocal-ai")
+                STATE["vocal_ai"] = str(vocal_ai)
+                src, origin = vocal_ai, "vocal-ia"
+                log(f"Vocal isolado: {vocal_ai.name}")
+            except Exception as e:
+                log(f"Separação de vocal falhou ({e}) — Whisper vai usar o mix.")
+                src, origin = Path(STATE["mix"]), "mix"
+        else:
+            src, origin = pick_transcription_source(STATE["mix"], STATE["vocal"])
         STATE["transcription_source"] = origin
         if whisper_available() is None:
             log("Whisper não instalado — importe legendas manualmente na aba Legendas.")
@@ -219,6 +235,14 @@ def _build_job(payload: dict, variant: dict | None = None,
         "squash_intensity": float(payload.get("squash_intensity", 0.25)),
         "zoom": bool(v.get("zoom", payload.get("zoom", True))),
         "shake": bool(v.get("shake", payload.get("shake", False))),
+        "yolo_center": bool(payload.get("yolo_center", False)),
+        "manual_crop": min(1.0, max(0.0, float(payload.get("manual_crop", 0.5)))),
+        "sharpness": min(2.0, max(0.0, float(payload.get("sharpness", 0) or 0))),
+        "noise": min(50.0, max(0.0, float(payload.get("noise", 0) or 0))),
+        "flash_beat": bool(payload.get("flash_beat", False)),
+        "flash_intensity": min(0.5, max(0.0, float(payload.get("flash_intensity", 0.25)))),
+        "jump_cut": bool(payload.get("jump_cut", False)),
+        "jump_factor": min(4.0, max(1.0, float(payload.get("jump_factor", 2.0)))),
         "resolution": payload.get("resolution", "9:16"),
         "custom_w": payload.get("custom_w"), "custom_h": payload.get("custom_h"),
         "subtitles": STATE["subtitles"],

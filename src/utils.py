@@ -61,12 +61,18 @@ def tools_status() -> dict:
         beat_engine = "librosa"
     except Exception:
         beat_engine = "numpy-fallback"
+    try:
+        import onnxruntime  # noqa: F401
+        yolo = "onnxruntime"
+    except Exception:
+        yolo = None
     return {
         "ffmpeg": ffmpeg,
         "ffprobe": ffprobe,
         "ffmpeg_ok": bool(ffmpeg and ffprobe),
         "whisper": whisper,
         "beat_engine": beat_engine,
+        "yolo": yolo,
     }
 
 
